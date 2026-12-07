@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My rides</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--ink:#1c2428;--mute:#66727a;--line:#dde1dc;--c0:#2b6f8e;--c1:#e08a1e;--c2:#5b8f4e;--c3:#8a6bb0;--c4:#8a8f94;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14191c;--card:#1d2428;--ink:#e8ecee;--mute:#93a0a7;--line:#2e383d;--c0:#5db3d6;--c1:#f0a64a;--c2:#8cc17d;--c3:#b79ae0;--c4:#a0a6ab;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14191c;--card:#1d2428;--ink:#e8ecee;--mute:#93a0a7;--line:#2e383d;--c0:#5db3d6;--c1:#f0a64a;--c2:#8cc17d;--c3:#b79ae0;--c4:#a0a6ab;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:2rem;margin:0;letter-spacing:-.02em}
+h2{font-size:1.05rem;margin:0 0 10px}
+.sub{color:var(--mute);margin:2px 0 18px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:22px}
+select,button,.file{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+select:focus-visible,button:focus-visible,.file:focus-within{outline:2px solid var(--c0);outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.file{position:relative;margin-left:auto}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:26px}
+.stat{background:var(--card);padding:14px 16px}
+.stat b{display:block;font-size:1.6rem;letter-spacing:-.02em;line-height:1.2}
+.stat span{color:var(--mute);font-size:.85rem}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:22px}
+.chart{position:relative;height:260px}
+.rec{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.rec div{border-left:3px solid var(--c0);padding-left:10px}
+.rec b{display:block}.rec span{color:var(--mute);font-size:.85rem}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{cursor:pointer;color:var(--mute);font-weight:600;font-size:.85rem}
+td.n,th.n{text-align:right}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.empty{color:var(--mute);padding:30px 0;text-align:center}
+#map{height:380px;border-radius:8px}
+.msg{color:var(--mute);font-size:.85rem}
+</style></head><body><main>
+<h1>My rides</h1>
+<p class="sub" id="sub"></p>
+<div class="bar">
+<select id="bike" aria-label="Bike"></select>
+<select id="year" aria-label="Year"></select>
+<select id="place" aria-label="Place"></select>
+<label class="file">Load newer Strava export<input type="file" id="csv" accept=".csv"></label>
+</div>
+<div id="body">
+<div class="stats" id="stats"></div>
+<div class="panel"><h2>Where you’ve ridden</h2><div id="map"></div><p class="msg" id="mapnote"></p></div>
+<div class="panel"><h2>Distance each year (km)</h2><div class="chart"><canvas id="c1"></canvas></div></div>
+<div class="panel"><h2>Average speed per ride (km/h)</h2><div class="chart"><canvas id="c2"></canvas></div></div>
+<div class="panel"><h2>Personal bests</h2><div class="rec" id="rec"></div></div>
+<div class="panel"><h2>Rides</h2><div class="wrap"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div><p><button id="more">Show all rides</button></p></div>
+</div><div class="empty" id="empty" hidden>No rides match these filters.</div>
+<p class="msg" id="msg"></p>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+let rides=[],tracks={},map,layer;
+const mk=r=>({d:new Date(r[0]),name:r[1],km:r[2],s:r[3],avg:r[4],max:r[5],elev:r[6],gear:r[7],c:r[8],id:String(r[9]),place:r[10]});
+const $=id=>document.getElementById(id);
+let sortKey='d',dir=-1,showAll=false,charts=[];
+const cols=[['d','Date'],['name','Ride'],['gear','Bike'],['km','km',1],['s','Time',1],['avg','Avg km/h',1],['elev','Climb m',1]];
+const fmtT=s=>{const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?h+'h '+String(m).padStart(2,'0')+'m':m+'m'};
+const fmtD=d=>d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+const col=i=>getComputedStyle(document.documentElement).getPropertyValue('--c'+Math.min(i,4)).trim();
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function fill(){
+  const gears=[...new Set(rides.map(r=>r.gear))].sort(),years=[...new Set(rides.map(r=>r.d.getFullYear()))].sort((a,b)=>b-a);
+  const b=$('bike').value||'all',y=$('year').value||'all';
+  $('bike').innerHTML='<option value="all">All bikes</option>'+gears.map(g=>`<option>${esc(g)}</option>`).join('');
+  $('year').innerHTML='<option value="all">All years</option>'+years.map(g=>`<option>${g}</option>`).join('');
+  $('bike').value=gears.includes(b)?b:'all';$('year').value=years.map(String).includes(y)?y:'all';
+  const ps=[...new Set(rides.map(r=>r.place))].sort(),p=$('place').value||'all';
+  $('place').innerHTML='<option value="all">All places</option>'+ps.map(g=>`<option>${esc(g)}</option>`).join('');$('place').value=ps.includes(p)?p:'all';
+}
+function drawMap(f,all){
+  if(!window.L)return;
+  if(!map){map=L.map('map');L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);layer=L.layerGroup().addTo(map)}
+  map.invalidateSize();layer.clearLayers();const bs=[];
+  f.forEach(r=>{const t=tracks[r.id];if(!t)return;const l=L.polyline(t,{color:col(all.indexOf(r.gear)),weight:3,opacity:.85}).bindPopup(`${esc(r.name)}<br>${fmtD(r.d)}, ${r.km.toFixed(1)} km`).addTo(layer);bs.push(l.getBounds())});
+  $('mapnote').textContent=bs.length?`${bs.length} of ${f.length} rides have a GPS track.`:'None of these rides have a GPS track.';
+  if(bs.length)map.fitBounds(bs.reduce((a,b)=>a.extend(b)),{padding:[20,20]});else map.setView([0,0],1)
+}
+function render(){
+  const b=$('bike').value,y=$('year').value,p=$('place').value;
+  const all=[...new Set(rides.map(r=>r.gear))].sort();
+  const f=rides.filter(r=>(b=='all'||r.gear==b)&&(y=='all'||r.d.getFullYear()==+y)&&(p=='all'||r.place==p));
+  $('sub').textContent=`${rides.length} rides from your Strava export, ${fmtD(rides.reduce((a,r)=>r.d<a?r.d:a,rides[0].d))} to ${fmtD(rides.reduce((a,r)=>r.d>a?r.d:a,rides[0].d))}`;
+  $('body').hidden=!f.length;$('empty').hidden=!!f.length;
+  charts.forEach(c=>c.destroy());charts=[];
+  if(!f.length)return;
+  const km=f.reduce((a,r)=>a+r.km,0),sec=f.reduce((a,r)=>a+r.s,0),el=f.reduce((a,r)=>a+r.elev,0);
+  $('stats').innerHTML=[[f.length,'rides'],[Math.round(km).toLocaleString(),'kilometres'],[fmtT(sec),'moving time'],[Math.round(el).toLocaleString()+' m','climbing'],[(km/(sec/3600)).toFixed(1),'average km/h']].map(x=>`<div class="stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('');
+  drawMap(f,all);
+  const yrs=[...new Set(f.map(r=>r.d.getFullYear()))].sort(),gs=[...new Set(f.map(r=>r.gear))].sort();
+  Chart.defaults.color=getComputedStyle(document.documentElement).getPropertyValue('--mute').trim();
+  const grid=getComputedStyle(document.documentElement).getPropertyValue('--line').trim();
+  charts.push(new Chart($('c1'),{type:'bar',data:{labels:yrs,datasets:gs.map(g=>({label:g,backgroundColor:col(all.indexOf(g)),data:yrs.map(yr=>+f.filter(r=>r.gear==g&&r.d.getFullYear()==yr).reduce((a,r)=>a+r.km,0).toFixed(1))}))},options:{responsive:true,maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,grid:{color:grid}}}}}));
+  const sp=f.filter(r=>r.km>=2);
+  charts.push(new Chart($('c2'),{type:'scatter',data:{datasets:gs.map(g=>({label:g,backgroundColor:col(all.indexOf(g)),pointRadius:4,data:sp.filter(r=>r.gear==g).map(r=>({x:r.d.getTime(),y:r.avg,n:r.name}))}))},options:{responsive:true,maintainAspectRatio:false,scales:{x:{grid:{color:grid},ticks:{maxTicksLimit:8,callback:v=>new Date(v).getFullYear()}},y:{grid:{color:grid}}},plugins:{tooltip:{callbacks:{label:c=>`${c.raw.n}: ${c.raw.y} km/h, ${fmtD(new Date(c.raw.x))}`}}}}}));
+  const mx=(a,k)=>a.reduce((m,r)=>r[k]>m[k]?r:m,a[0]);
+  const L=mx(f,'km'),F=sp.length?mx(sp,'avg'):null,C=mx(f,'elev');
+  $('rec').innerHTML=[['Longest ride',L.km.toFixed(1)+' km',L],F&&['Fastest average (2 km or more)',F.avg+' km/h',F],['Biggest climb',C.elev+' m',C]].filter(Boolean).map(x=>`<div><b>${x[1]}</b><span>${x[0]}: ${esc(x[2].name)}, ${fmtD(x[2].d)}</span></div>`).join('');
+  const s=[...f].sort((p,q)=>(p[sortKey]>q[sortKey]?1:-1)*dir),v=showAll?s:s.slice(0,15);
+  $('head').innerHTML=cols.map(c=>`<th class="${c[2]?'n':''}" data-k="${c[0]}">${c[1]}${c[0]==sortKey?(dir>0?' ▲':' ▼'):''}</th>`).join('');
+  $('rows').innerHTML=v.map(r=>`<tr><td>${fmtD(r.d)}</td><td>${esc(r.name)}</td><td><i class="dot" style="background:${col(all.indexOf(r.gear))}"></i>${esc(r.gear)}</td><td class="n">${r.km.toFixed(1)}</td><td class="n">${fmtT(r.s)}</td><td class="n">${r.avg}</td><td class="n">${r.elev}</td></tr>`).join('');
+  $('more').hidden=f.length<=15;$('more').textContent=showAll?'Show fewer rides':`Show all ${f.length} rides`;
+}
+$('head').onclick=e=>{const k=e.target.dataset.k;if(!k)return;dir=k==sortKey?-dir:(k=='d'?-1:1);sortKey=k;render()};
+$('more').onclick=()=>{showAll=!showAll;render()};
+$('bike').onchange=$('year').onchange=$('place').onchange=()=>{showAll=false;render()};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',render);
+function parseCSV(t){const R=[];let r=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}else if(c=='"')q=true;else if(c==','){r.push(f);f=''}else if(c=='\n'||c=='\r'){if(c=='\r'&&t[i+1]=='\n')i++;r.push(f);R.push(r);r=[];f=''}else f+=c}if(f||r.length){r.push(f);R.push(r)}return R}
+function parseDate(s){const m=s.match(/(\w+) (\d+), (\d+), (\d+):(\d+):(\d+) (AM|PM)/);if(!m)return new Date(NaN);const mo='JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m[1].slice(0,3))/3;return new Date(Date.UTC(+m[3],mo,+m[2],+m[4]%12+(m[7]=='PM'?12:0),+m[5],+m[6]))}
+$('csv').onchange=async e=>{
+  try{
+    const R=parseCSV(await e.target.files[0].text()),h=R[0],i=n=>h.indexOf(n),old=Object.fromEntries(rides.map(x=>[x.id,x.place]));
+    const out=R.slice(1).filter(r=>['Ride','E-Bike Ride'].includes(r[i('Activity Type')])).map(r=>({d:parseDate(r[i('Activity Date')]),name:r[i('Activity Name')],km:+r[i('Distance')]||0,s:+r[i('Moving Time')]||0,avg:+((+r[i('Average Speed')]||0)*3.6).toFixed(1),max:+((+r[i('Max Speed')]||0)*3.6).toFixed(1),elev:Math.round(+r[i('Elevation Gain')]||0),gear:r[i('Activity Gear')]||'Unknown',c:r[i('Commute')]=='true'?1:0,id:r[i('Activity ID')],place:old[r[i('Activity ID')]]||'No GPS track'})).filter(r=>!isNaN(r.d));
+    if(!out.length)throw 0;
+    rides=out;fill();render();$('msg').textContent=`Loaded ${out.length} rides from your file. Reload the page to go back to the built-in snapshot.`;
+  }catch(x){$('msg').textContent='That file could not be read. Choose the activities.csv from a Strava export.'}
+};
+Promise.all([fetch('data/rides.json').then(r=>r.json()),fetch('data/tracks.json').then(r=>r.json())]).then(([a,k])=>{rides=a.map(mk);tracks=k;fill();render()}).catch(()=>{$('msg').textContent='Could not load data/rides.json. Open this page through GitHub Pages or a local server (python -m http.server), not by double-clicking the file.'});
+</script></main></body></html>
