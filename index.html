@@ -35,6 +35,11 @@ td.n,th.n{text-align:right}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .empty{color:var(--mute);padding:30px 0;text-align:center}
 #map{height:380px;border-radius:8px}
+#cmap{height:420px;border-radius:8px}
+.leg{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:.85rem;margin:8px 0}
+.leg i{width:140px;height:8px;border-radius:4px;background:linear-gradient(90deg,hsl(0,80%,45%),hsl(65,80%,45%),hsl(130,80%,45%))}
+tr.sel td{background:color-mix(in srgb,var(--c0) 14%,transparent)}
+tr.cr{cursor:pointer}
 .msg{color:var(--mute);font-size:.85rem}
 </style></head><body><main>
 <h1>My rides</h1>
@@ -48,6 +53,15 @@ td.n,th.n{text-align:right}
 <div id="body">
 <div class="stats" id="stats"></div>
 <div class="panel"><h2>Where you’ve ridden</h2><div id="map"></div><p class="msg" id="mapnote"></p></div>
+<div class="panel" id="cpanel" hidden><h2>Your commute</h2>
+<div class="bar" style="margin-bottom:10px"><select id="cdir" aria-label="Direction"><option value="to">Home to work</option><option value="from">Work to home</option></select></div>
+<p class="msg" id="csum"></p>
+<p id="cbest" style="font-weight:600"></p>
+<div id="cmap"></div>
+<div class="leg">Slow<i></i>Fast (km/h). Dark circles are places where you stopped more than once.</div>
+<h2 style="margin-top:14px">Routes compared</h2><div class="wrap"><table><thead><tr><th>Route</th><th class="n">Rides</th><th class="n">km</th><th class="n">Avg time</th><th class="n">Best time</th><th class="n">Avg stopped</th><th class="n">Avg stops</th></tr></thead><tbody id="rrows"></tbody></table></div>
+<h2 style="margin-top:14px">Every ride</h2><div class="wrap"><table><thead><tr><th>Date</th><th>Ride</th><th>Route</th><th class="n">km</th><th class="n">Time</th><th class="n">Stopped</th><th class="n">Stops</th><th class="n">Avg km/h</th></tr></thead><tbody id="crows"></tbody></table></div>
+<p class="msg">A route is a group of rides that followed the same streets. A route with one ride is only a hint. Time leaves out pauses longer than 2 minutes. Click a route or a ride to highlight it on the map.</p></div>
 <div class="panel"><h2>Distance each year (km)</h2><div class="chart"><canvas id="c1"></canvas></div></div>
 <div class="panel"><h2>Average speed per ride (km/h)</h2><div class="chart"><canvas id="c2"></canvas></div></div>
 <div class="panel"><h2>Personal bests</h2><div class="rec" id="rec"></div></div>
@@ -57,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <script>
-let rides=[],tracks={},map,layer;
+let rides=[],tracks={},map,layer,commute=[],cmap,clayer,hl=null;
 const mk=r=>({d:new Date(r[0]),name:r[1],km:r[2],s:r[3],avg:r[4],max:r[5],elev:r[6],gear:r[7],c:r[8],id:String(r[9]),place:r[10]});
 const $=id=>document.getElementById(id);
 let sortKey='d',dir=-1,showAll=false,charts=[];
@@ -83,6 +97,32 @@ function drawMap(f,all){
   $('mapnote').textContent=bs.length?`${bs.length} of ${f.length} rides have a GPS track.`:'None of these rides have a GPS track.';
   if(bs.length)map.fitBounds(bs.reduce((a,b)=>a.extend(b)),{padding:[20,20]});else map.setView([0,0],1)
 }
+const sc=v=>`hsl(${Math.min(v,25)/25*130},80%,45%)`;
+const fm=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+function drawCommute(){
+  if(!window.L||!commute.length)return;
+  $('cpanel').hidden=false;
+  const d=$('cdir').value,cs=commute.filter(c=>c.dir==d);
+  if(!cmap){cmap=L.map('cmap');L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(cmap);clayer=L.layerGroup().addTo(cmap)}
+  cmap.invalidateSize();clayer.clearLayers();
+  if(!cs.length){$('csum').textContent='No rides in this direction.';$('crows').innerHTML='';return}
+  if(!cs.find(c=>c.id==hl||hl=='route:'+c.route))hl=null;
+  const bs=[];
+  cs.forEach(c=>{const on=hl==null||hl==c.id||hl=='route:'+c.route;for(let i=1;i<c.pts.length;i++)L.polyline([c.pts[i-1].slice(0,2),c.pts[i].slice(0,2)],{color:sc(c.pts[i][2]),weight:on&&hl?6:4,opacity:on?(hl?.95:.4):.1,interactive:false}).addTo(clayer);bs.push(L.polyline(c.pts.map(p=>p.slice(0,2))).getBounds())});
+  const g={};cs.forEach(c=>c.stops.forEach(s=>{const k=s[0].toFixed(3)+','+s[1].toFixed(3);(g[k]=g[k]||{n:0,s:0,la:0,lo:0});g[k].n++;g[k].s+=s[2];g[k].la+=s[0];g[k].lo+=s[1]}));
+  Object.values(g).filter(x=>x.n>=2).forEach(x=>L.circleMarker([x.la/x.n,x.lo/x.n],{radius:4+Math.sqrt(x.s/x.n),color:'#fff',weight:1,fillColor:'#222',fillOpacity:.8}).bindPopup(`${x.n} stops, about ${Math.round(x.s/x.n)} s each`).addTo(clayer));
+  cmap.fitBounds(bs.reduce((a,b)=>a.extend(b)),{padding:[20,20]});
+  const best=cs.reduce((a,c)=>c.total<a.total?c:a),med=[...cs].map(c=>c.total).sort((a,b)=>a-b)[cs.length>>1];
+  $('csum').textContent=`${cs.length} rides. Fastest: ${fmtD(new Date(best.date))}, ${fm(best.total)} for ${best.km.toFixed(1)} km. Typical ride: ${fm(med)}.`;
+  const rs=[...new Set(cs.map(c=>c.route))].sort().map(r=>{const g=cs.filter(c=>c.route==r),m=k=>g.reduce((a,c)=>a+k(c),0)/g.length;return{r,n:g.length,km:m(c=>c.km),t:m(c=>c.total),b:Math.min(...g.map(c=>c.total)),st:m(c=>c.stopped),sn:m(c=>c.stops.length)}});
+  const multi=rs.filter(x=>x.n>1),pool=multi.length?multi:rs,top=pool.reduce((a,x)=>x.t<a.t?x:a);
+  const alt=rs.filter(x=>x.n==1&&x.r!=top.r&&x.t<top.t-30).sort((a,b)=>a.t-b.t)[0];
+  $('cbest').textContent=`Route ${top.r} looks best: ${fm(top.t)} on average over ${top.n} ride${top.n>1?'s':''}, with about ${top.sn.toFixed(0)} stops.`+(alt?` Route ${alt.r} was ${fm(top.t-alt.t)} quicker in its one ride, so it is worth trying again.`:'');
+  $('rrows').innerHTML=rs.map(x=>`<tr class="cr${hl=='route:'+x.r?' sel':''}" data-id="route:${x.r}"><td>${x.r}${x.r==top.r?' (best)':''}</td><td class="n">${x.n}</td><td class="n">${x.km.toFixed(1)}</td><td class="n">${fm(x.t)}</td><td class="n">${fm(x.b)}</td><td class="n">${fm(x.st)}</td><td class="n">${x.sn.toFixed(0)}</td></tr>`).join('');
+  $('crows').innerHTML=[...cs].reverse().map(c=>`<tr class="cr${hl==c.id?' sel':''}" data-id="${c.id}"><td>${fmtD(new Date(c.date))}</td><td>${esc(c.name)}${c==best?' (fastest)':''}</td><td>${c.route}</td><td class="n">${c.km.toFixed(1)}</td><td class="n">${fm(c.total)}</td><td class="n">${fm(c.stopped)}</td><td class="n">${c.stops.length}</td><td class="n">${c.avg}</td></tr>`).join('');
+}
+$('cdir').onchange=()=>{hl=null;drawCommute()};
+$('crows').onclick=$('rrows').onclick=e=>{const r=e.target.closest('tr');if(!r)return;hl=hl==r.dataset.id?null:r.dataset.id;drawCommute()};
 function render(){
   const b=$('bike').value,y=$('year').value,p=$('place').value;
   const all=[...new Set(rides.map(r=>r.gear))].sort();
@@ -122,5 +162,5 @@ $('csv').onchange=async e=>{
     rides=out;fill();render();$('msg').textContent=`Loaded ${out.length} rides from your file. Reload the page to go back to the built-in snapshot.`;
   }catch(x){$('msg').textContent='That file could not be read. Choose the activities.csv from a Strava export.'}
 };
-Promise.all([fetch('data/rides.json').then(r=>r.json()),fetch('data/tracks.json').then(r=>r.json())]).then(([a,k])=>{rides=a.map(mk);tracks=k;fill();render()}).catch(()=>{$('msg').textContent='Could not load data/rides.json. Open this page through GitHub Pages or a local server (python -m http.server), not by double-clicking the file.'});
+Promise.all([fetch('data/rides.json').then(r=>r.json()),fetch('data/tracks.json').then(r=>r.json()),fetch('data/commute.json').then(r=>r.json()).catch(()=>[])]).then(([a,k,c])=>{rides=a.map(mk);tracks=k;commute=c;fill();render();drawCommute()}).catch(()=>{$('msg').textContent='Could not load data/rides.json. Open this page through GitHub Pages or a local server (python -m http.server), not by double-clicking the file.'});
 </script></main></body></html>

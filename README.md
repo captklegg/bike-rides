@@ -7,6 +7,9 @@ Stats, charts and a route map for rides exported from Strava. Everything runs in
 2. Run `python build_data.py path/to/unzipped_export` (add `pip install fitparse` first if you have .fit.gz rides).
 3. Commit the changed `data/` folder.
 
+## Commute analysis
+The commute section needs your home and work places. Edit `HOME` and `WORK` near the middle of `build_data.py` (latitude, longitude), then re-run the script. Rides that start at one and end at the other are compared and grouped into routes.
+
 ## Put it on GitHub
 1. Create a repository and upload `index.html`, `build_data.py`, `README.md` and `data/`.
 2. Settings, Pages, deploy from branch `main`, folder `/ (root)`.
